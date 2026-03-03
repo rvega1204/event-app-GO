@@ -1,0 +1,183 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+type EventModel struct {
+	DB *sql.DB
+}
+
+type Event struct {
+	Id          int    `json:"id"`
+	OwnerId     int    `json:"owner_id"`
+	Name        string `json:"name" binding:"required,min=3,max=100"`
+	Description string `json:"description" binding:"required,min=10,max=500"`
+	Date        string `json:"date" binding:"required,datetime=2006-01-02"`
+	Location    string `json:"location" binding:"required,min=3,max=100"`
+}
+
+// Insert saves a new event and populates its generated ID.
+func (m *EventModel) Insert(event *Event) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	query := `
+		INSERT INTO events (owner_id, name, description, date, location)
+		VALUES (?, ?, ?, ?, ?)
+	`
+
+	result, err := m.DB.ExecContext(ctx, query,
+		event.OwnerId,
+		event.Name,
+		event.Description,
+		event.Date,
+		event.Location,
+	)
+	if err != nil {
+		return err
+	}
+
+	id, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+
+	event.Id = int(id)
+	return nil
+}
+
+// GetAll returns all events. Returns an empty slice if none exist.
+func (m *EventModel) GetAll() ([]*Event, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	query := `
+		SELECT id, owner_id, name, description, date, location
+		FROM events
+	`
+
+	rows, err := m.DB.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Initialize as empty slice so JSON serializes as [] instead of null
+	events := make([]*Event, 0)
+
+	for rows.Next() {
+		event := &Event{}
+		if err := rows.Scan(
+			&event.Id,
+			&event.OwnerId,
+			&event.Name,
+			&event.Description,
+			&event.Date,
+			&event.Location,
+		); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return events, nil
+}
+
+// Get retrieves a single event by ID.
+// Returns ErrRecordNotFound if no event exists with the given ID.
+func (m *EventModel) Get(id int) (*Event, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	query := `
+		SELECT id, owner_id, name, description, date, location
+		FROM events
+		WHERE id = ?
+	`
+
+	var event Event
+
+	err := m.DB.QueryRowContext(ctx, query, id).Scan(
+		&event.Id,
+		&event.OwnerId,
+		&event.Name,
+		&event.Description,
+		&event.Date,
+		&event.Location,
+	)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, ErrRecordNotFound
+		}
+		return nil, err
+	}
+
+	return &event, nil
+}
+
+// Update modifies an existing event's fields by ID.
+// Returns ErrRecordNotFound if no event exists with the given ID.
+func (m *EventModel) Update(event *Event) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	query := `
+		UPDATE events
+		SET name = ?, description = ?, date = ?, location = ?
+		WHERE id = ?
+	`
+
+	result, err := m.DB.ExecContext(ctx, query,
+		event.Name,
+		event.Description,
+		event.Date,
+		event.Location,
+		event.Id,
+	)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected == 0 {
+		return ErrRecordNotFound
+	}
+
+	return nil
+}
+
+// Delete removes an event by ID.
+// Returns ErrRecordNotFound if no event exists with the given ID.
+func (m *EventModel) Delete(id int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	query := `DELETE FROM events WHERE id = ?`
+
+	result, err := m.DB.ExecContext(ctx, query, id)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected == 0 {
+		return ErrRecordNotFound
+	}
+
+	return nil
+}
